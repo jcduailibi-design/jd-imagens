@@ -54,6 +54,14 @@ const btnSaveKeys = document.getElementById("btn-save-keys");
 const btnClearKeys = document.getElementById("btn-clear-keys");
 const apiCountSpan = document.getElementById("api-count");
 
+const previewModal = document.getElementById("preview-modal");
+const closePreview = document.getElementById("close-preview");
+const previewMeta = document.getElementById("preview-meta");
+const previewTitle = document.getElementById("preview-title");
+const previewImg = document.getElementById("preview-img");
+const previewSourceLink = document.getElementById("preview-source-link");
+const previewDownloadBtn = document.getElementById("preview-download-btn");
+
 function getKeys() {
   try {
     return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {};
@@ -70,6 +78,30 @@ function updateApiBadge() {
   if (keys.pixabay) count++;
   if (keys.unsplash) count++;
   apiCountSpan.textContent = `${count} ${count === 1 ? "fonte ativa" : "fontes ativas"}`;
+}
+
+function buildSafeFilename(item) {
+  return `${item.source.toLowerCase()}-${(item.title || "imagem")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 35) || "foto"}.jpg`;
+}
+
+function openPreviewModal(item) {
+  const resText = item.width && item.height ? ` • ${item.width} × ${item.height} px` : "";
+  previewMeta.textContent = `${item.source.toUpperCase()}${resText}`;
+  previewTitle.textContent = item.title || "Imagem sem título";
+  previewImg.src = item.thumb;
+  previewImg.alt = item.title || "";
+  previewSourceLink.href = item.pageUrl;
+
+  const safeName = buildSafeFilename(item);
+  previewDownloadBtn.textContent = "Baixar HD";
+  previewDownloadBtn.disabled = false;
+  previewDownloadBtn.onclick = () => downloadImage(item.fullUrl, safeName, previewDownloadBtn);
+
+  previewModal.classList.remove("hidden");
 }
 
 async function translateToEnglish(text) {
@@ -236,14 +268,10 @@ function renderCards(items, append = false) {
   items.forEach((item) => {
     const card = document.createElement("article");
     card.className = "card";
-
-    const safeName = `${item.source.toLowerCase()}-${(item.title || "imagem")
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .slice(0, 35)}.jpg`;
+    const safeName = buildSafeFilename(item);
 
     card.innerHTML = `
-      <div class="card-img-wrap">
+      <div class="card-img-wrap" title="Clique para ampliar">
         <img src="${item.thumb}" alt="${item.title}" loading="lazy" />
         <span class="badge-source">${item.source}</span>
         ${item.width && item.height ? `<span class="badge-res">${item.width} × ${item.height}</span>` : ""}
@@ -256,6 +284,9 @@ function renderCards(items, append = false) {
         </div>
       </div>
     `;
+
+    card.querySelector(".card-img-wrap").addEventListener("click", () => openPreviewModal(item));
+    card.querySelector(".card-title").addEventListener("click", () => openPreviewModal(item));
 
     const dlBtn = card.querySelector(".btn-download");
     dlBtn.addEventListener("click", () => downloadImage(item.fullUrl, safeName, dlBtn));
@@ -348,6 +379,23 @@ if (btnLoadMore) {
     executeSearch(true);
   });
 }
+
+if (closePreview) {
+  closePreview.addEventListener("click", () => previewModal.classList.add("hidden"));
+}
+
+if (previewModal) {
+  previewModal.addEventListener("click", (e) => {
+    if (e.target === previewModal) previewModal.classList.add("hidden");
+  });
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    previewModal?.classList.add("hidden");
+    configModal?.classList.add("hidden");
+  }
+});
 
 if (btnConfig) {
   btnConfig.addEventListener("click", () => {
