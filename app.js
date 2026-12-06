@@ -21,13 +21,21 @@ const PT_EN_DICT = {
   "cidade": "city",
   "escritorio": "office",
   "escritório": "office",
-  "oficina": "mechanic workshop",
+  "oficina": "auto repair workshop",
+  "mecanico": "mechanic",
+  "mecânico": "mechanic",
   "carro": "car",
+  "carros": "cars",
   "tecnologia": "technology",
   "natureza": "nature",
   "lua": "moon",
   "noite": "night",
-  "casa": "house"
+  "casa": "house",
+  "espaco": "space",
+  "espaço": "space",
+  "planeta": "planet",
+  "ferramentas": "tools",
+  "computador": "computer"
 };
 
 let state = {
@@ -73,11 +81,11 @@ function getKeys() {
 function updateApiBadge() {
   if (!apiCountSpan) return;
   const keys = getKeys();
-  let count = 1;
+  let count = 3; // Wikimedia + Openverse + NASA sem chave
   if (keys.pexels) count++;
   if (keys.pixabay) count++;
   if (keys.unsplash) count++;
-  apiCountSpan.textContent = `${count} ${count === 1 ? "fonte ativa" : "fontes ativas"}`;
+  apiCountSpan.textContent = `${count} fontes ativas`;
 }
 
 function buildSafeFilename(item) {
@@ -86,6 +94,15 @@ function buildSafeFilename(item) {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 35) || "foto"}.jpg`;
+}
+
+function matchesOrientation(width, height, orientation) {
+  if (!orientation || !width || !height) return true;
+  const ratio = width / height;
+  if (orientation === "landscape") return ratio > 1.15;
+  if (orientation === "portrait") return ratio < 0.87;
+  if (orientation === "square") return ratio >= 0.87 && ratio <= 1.15;
+  return true;
 }
 
 function openPreviewModal(item) {
@@ -134,10 +151,11 @@ async function translateToEnglish(text) {
   return text.trim();
 }
 
-async function fetchWikimedia(query, page) {
+// 1. Wikimedia Commons (Sem chave)
+async function fetchWikimedia(query, page, orientation) {
   const limit = 15;
   const offset = (page - 1) * limit;
-  const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(query)}&gsrnamespace=6&gsrlimit=${limit}&gsroffset=${offset}&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=600&format=json&origin=*`;
+  const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(query)}&gsrnamespace=6&gsrlimit=${limit}&gsroffset=${offset}&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=700&format=json&origin=*`;
 
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Wikimedia HTTP ${res.status}`);
@@ -149,7 +167,8 @@ async function fetchWikimedia(query, page) {
     .map((p) => {
       const info = p.imageinfo?.[0];
       const mime = info?.mime || "";
-      if (!info || !mime.startsWith("image/")) return null;
+      if (!info || !mime.startsWith("image/") || mime === "image/svg+xml") return null;
+      if (!matchesOrientation(info.width, info.height, orientation)) return null;
 
       const preview = info.thumburl || info.url;
       if (!preview) return null;
@@ -168,14 +187,66 @@ async function fetchWikimedia(query, page) {
     .filter(Boolean);
 }
 
+// 2. Openverse (Sem chave - Creative Commons / Domínio Público)
+async function fetchOpenverse(query, page, orientation) {
+  let url = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&page=${page}&page_size=15`;
+  if (orientation === "landscape") url += "&aspect_ratio=wide";
+  if (orientation === "portrait") url += "&aspect_ratio=tall";
+  if (orientation === "square") url += "&aspect_ratio=square";
+
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Openverse HTTP ${res.status}`);
+  const data = await res.json();
+
+  return (data.results || [])
+    .filter((item) => item.thumbnail || item.url)
+    .map((item) => ({
+      id: `openverse-${item.id}`,
+      source: "Openverse",
+      title: item.title || (item.creator ? `Por ${item.creator}` : "Imagem Openverse"),
+      thumb: item.thumbnail || item.url,
+      fullUrl: item.url || item.thumbnail,
+      pageUrl: item.foreign_landing_url || item.url,
+      width: item.width,
+      height: item.height
+    }));
+}
+
+// 3. NASA Image and Video Library (Sem chave)
+async function fetchNasa(query, page, orientation) {
+  const url = `https://images-api.nasa.gov/search?q=${encodeURIComponent(query)}&media_type=image&page=${page}&page_size=12`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`NASA HTTP ${res.status}`);
+  const data = await res.json();
+  const items = data?.collection?.items || [];
+
+  return items
+    .map((entry, idx) => {
+      const meta = entry.data?.[0];
+      const thumb = entry.links?.find((l) => l.render === "image")?.href || entry.links?.[0]?.href;
+      if (!meta || !thumb) return null;
+
+      return {
+        id: `nasa-${meta.nasa_id || idx}-${page}`,
+        source: "NASA",
+        title: meta.title || "Acervo NASA",
+        thumb,
+        fullUrl: thumb,
+        pageUrl: `https://images.nasa.gov/details/${encodeURIComponent(meta.nasa_id || "")}`,
+        width: null,
+        height: null
+      };
+    })
+    .filter(Boolean);
+}
+
+// 4. Pexels (Chave opcional)
 async function fetchPexels(query, page, orientation, apiKey) {
   if (!apiKey) return [];
   let url = `https://api.pexels.com/v1/search?query=${encodeURIComponent(query)}&per_page=15&page=${page}`;
   if (orientation) url += `&orientation=${orientation}`;
 
-  const res = await fetch(url, {
-    headers: { Authorization: apiKey }
-  });
+  const res = await fetch(url, { headers: { Authorization: apiKey } });
   if (!res.ok) throw new Error(`Pexels HTTP ${res.status}`);
   const data = await res.json();
 
@@ -191,6 +262,7 @@ async function fetchPexels(query, page, orientation, apiKey) {
   }));
 }
 
+// 5. Pixabay (Chave opcional)
 async function fetchPixabay(query, page, orientation, apiKey) {
   if (!apiKey) return [];
   const oriMap = { landscape: "horizontal", portrait: "vertical" };
@@ -213,15 +285,14 @@ async function fetchPixabay(query, page, orientation, apiKey) {
   }));
 }
 
+// 6. Unsplash (Chave opcional)
 async function fetchUnsplash(query, page, orientation, apiKey) {
   if (!apiKey) return [];
   const oriMap = { landscape: "landscape", portrait: "portrait", square: "squarish" };
   let url = `https://api.unsplash.com/search/photos?query=${encodeURIComponent(query)}&per_page=15&page=${page}`;
   if (oriMap[orientation]) url += `&orientation=${oriMap[orientation]}`;
 
-  const res = await fetch(url, {
-    headers: { Authorization: `Client-ID ${apiKey}` }
-  });
+  const res = await fetch(url, { headers: { Authorization: `Client-ID ${apiKey}` } });
   if (!res.ok) throw new Error(`Unsplash HTTP ${res.status}`);
   const data = await res.json();
 
@@ -304,7 +375,7 @@ async function executeSearch(append = false) {
       state.page = 1;
       gallery.innerHTML = "";
       loadMoreWrap.classList.add("hidden");
-      statusBar.textContent = "Buscando imagens em alta resolução...";
+      statusBar.textContent = "Buscando imagens em alta resolução em múltiplas fontes...";
 
       if (autoTranslate && autoTranslate.checked) {
         state.translatedQuery = await translateToEnglish(state.query);
@@ -320,21 +391,30 @@ async function executeSearch(append = false) {
       fetchPexels(q, state.page, state.orientation, keys.pexels),
       fetchPixabay(q, state.page, state.orientation, keys.pixabay),
       fetchUnsplash(q, state.page, state.orientation, keys.unsplash),
-      fetchWikimedia(q, state.page)
+      fetchOpenverse(q, state.page, state.orientation),
+      fetchWikimedia(q, state.page, state.orientation),
+      fetchNasa(q, state.page, state.orientation)
     ]);
 
     const errors = results
       .filter((r) => r.status === "rejected")
       .map((r) => r.reason?.message || "Erro na fonte");
 
-    const pools = results
+    const fulfilledLists = results
       .filter((r) => r.status === "fulfilled" && Array.isArray(r.value) && r.value.length > 0)
       .map((r) => r.value);
 
+    const breakdown = {};
+    fulfilledLists.forEach((list) => {
+      list.forEach((item) => {
+        breakdown[item.source] = (breakdown[item.source] || 0) + 1;
+      });
+    });
+
     const merged = [];
-    const maxLen = Math.max(0, ...pools.map((p) => p.length));
+    const maxLen = Math.max(0, ...fulfilledLists.map((p) => p.length));
     for (let i = 0; i < maxLen; i++) {
-      for (const pool of pools) {
+      for (const pool of fulfilledLists) {
         if (pool[i]) merged.push(pool[i]);
       }
     }
@@ -343,15 +423,20 @@ async function executeSearch(append = false) {
 
     const infoTraducao =
       state.translatedQuery.toLowerCase() !== state.query.toLowerCase()
-        ? ` • Traduzido: "${state.query}" → "${state.translatedQuery}"`
+        ? ` • Termo: "${state.query}" → "${state.translatedQuery}"`
         : ` • Termo: "${state.translatedQuery}"`;
+
+    const fontesResumo = Object.entries(breakdown)
+      .map(([src, qtd]) => `${src}: ${qtd}`)
+      .join(" • ");
 
     if (gallery.children.length === 0) {
       const extraErr = errors.length ? ` (${errors.join(" | ")})` : "";
       statusBar.textContent = `Nenhuma imagem encontrada para "${state.query}".${infoTraducao}${extraErr}`;
       loadMoreWrap.classList.add("hidden");
     } else {
-      statusBar.textContent = `Exibindo ${gallery.children.length} imagens livres de direitos${infoTraducao}.`;
+      const extraFontes = fontesResumo ? ` [${fontesResumo}]` : "";
+      statusBar.textContent = `Exibindo ${gallery.children.length} imagens livres de direitos${extraFontes}${infoTraducao}.`;
       loadMoreWrap.classList.remove("hidden");
     }
   } catch (err) {
