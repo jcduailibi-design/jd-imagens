@@ -402,6 +402,49 @@ button,
   color: #ffffff;
 }
 
+.card-license {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  font-size: 0.74rem;
+}
+
+.license-chip {
+  flex-shrink: 0;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: rgba(34, 197, 94, 0.14);
+  color: #86efac;
+  border: 1px solid rgba(34, 197, 94, 0.35);
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-weight: 600;
+}
+
+.card-author {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview-info {
+  font-size: 0.85rem;
+  color: var(--text-soft);
+  margin-bottom: 0.25rem;
+}
+
+.preview-info a {
+  color: var(--cyan-light);
+}
+
+.preview-actions {
+  flex-wrap: wrap;
+}
+
 .load-more-wrap {
   text-align: center;
   margin: 2.5rem 0;
