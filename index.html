@@ -25,7 +25,7 @@
       <nav class="nav-actions">
         <a href="https://jdsistemas.net.br" class="nav-link">Site Principal</a>
         <button id="btn-config" class="btn-outline" title="Configurar chaves gratuitas">
-          ⚙️ Fontes (<span id="api-count">1 fonte ativa</span>)
+          ⚙️ Fontes (<span id="api-count">3 fontes ativas</span>)
         </button>
       </nav>
     </div>
@@ -38,7 +38,7 @@
         Imagens em alta resolução para <span>impulsionar seus projetos.</span>
       </h1>
       <p class="subtitle">
-        Pesquise simultaneamente nos maiores acervos livres de direitos. Zero marca d'água, zero cadastro obrigatório e download direto.
+        Pesquise simultaneamente nos maiores acervos de imagens com licença de uso livre. Zero marca d'água, zero cadastro obrigatório e download direto, com a licença e o autor de cada imagem à vista.
       </p>
     </section>
 
@@ -87,10 +87,16 @@
         <img id="preview-img" src="" alt="" />
       </div>
 
+      <div class="preview-info">
+        <p id="preview-license"></p>
+        <p id="preview-author"></p>
+      </div>
+
       <div class="modal-actions preview-actions">
         <a id="preview-source-link" href="#" target="_blank" rel="noopener" class="btn-outline">
           Abrir na origem ↗
         </a>
+        <button type="button" id="preview-copy-btn" class="btn-outline">Copiar crédito</button>
         <button type="button" id="preview-download-btn" class="btn-download-lg">
           Baixar HD
         </button>
@@ -109,7 +115,7 @@
         <button id="close-modal" class="btn-close">×</button>
       </div>
       <p class="modal-desc">
-        A busca na <strong>Wikimedia Commons</strong> já funciona automaticamente. Adicione chaves gratuitas abaixo para incluir resultados em 4K do Pexels, Pixabay e Unsplash. Suas chaves ficam salvas <strong>apenas no seu navegador</strong>.
+        A busca na <strong>Wikimedia Commons</strong>, <strong>Openverse</strong> e <strong>NASA</strong> já funciona automaticamente. Adicione chaves gratuitas abaixo para incluir resultados em alta resolução do Pexels, Pixabay e Unsplash. Suas chaves ficam salvas <strong>apenas no seu navegador</strong>.
       </p>
 
       <div class="form-group">
