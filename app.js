@@ -69,6 +69,11 @@ const previewTitle = document.getElementById("preview-title");
 const previewImg = document.getElementById("preview-img");
 const previewSourceLink = document.getElementById("preview-source-link");
 const previewDownloadBtn = document.getElementById("preview-download-btn");
+const previewLicense = document.getElementById("preview-license");
+const previewAuthor = document.getElementById("preview-author");
+const previewCopyBtn = document.getElementById("preview-copy-btn");
+
+/* ---------- Utilitários ---------- */
 
 function getKeys() {
   try {
@@ -88,12 +93,42 @@ function updateApiBadge() {
   apiCountSpan.textContent = `${count} fontes ativas`;
 }
 
-function buildSafeFilename(item) {
-  return `${item.source.toLowerCase()}-${(item.title || "imagem")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 35) || "foto"}.jpg`;
+// Só aceita http(s) em links vindos de APIs externas
+function safeUrl(url) {
+  if (!url || typeof url !== "string") return "#";
+  const fixed = url.startsWith("http://") ? "https://" + url.slice(7) : url;
+  return /^https:\/\//i.test(fixed) ? fixed : "#";
+}
+
+function stripHtml(html) {
+  if (!html) return "";
+  const doc = new DOMParser().parseFromString(String(html), "text/html");
+  return (doc.body.textContent || "").replace(/\s+/g, " ").trim();
+}
+
+function guessExtension(url, mime) {
+  const mimeMap = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif", "image/tiff": "tif" };
+  if (mime && mimeMap[mime]) return mimeMap[mime];
+  try {
+    const path = new URL(url).pathname;
+    const m = path.match(/\.([a-zA-Z0-9]{3,4})$/);
+    if (m) return m[1].toLowerCase() === "jpeg" ? "jpg" : m[1].toLowerCase();
+  } catch {
+    /* ignora */
+  }
+  return "jpg";
+}
+
+function buildSafeFilename(item, ext = "jpg") {
+  const slug =
+    (item.title || "imagem")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 35) || "foto";
+  return `${item.source.toLowerCase()}-${slug}.${ext}`;
 }
 
 function matchesOrientation(width, height, orientation) {
@@ -105,26 +140,80 @@ function matchesOrientation(width, height, orientation) {
   return true;
 }
 
+function requiresAttribution(item) {
+  const lic = (item.license || "").toUpperCase();
+  return lic.includes("BY") || lic.includes("ATTRIBUTION");
+}
+
+function buildAttribution(item) {
+  const parts = [`"${item.title || "Imagem"}"`];
+  if (item.author) parts.push(`por ${item.author}`);
+  if (item.license) parts.push(`licença ${item.license}${item.licenseUrl && item.licenseUrl !== "#" ? ` (${item.licenseUrl})` : ""}`);
+  parts.push(`Fonte: ${item.source} - ${item.pageUrl}`);
+  return parts.join(", ");
+}
+
+async function copyText(text, btn) {
+  const original = btn.textContent;
+  try {
+    await navigator.clipboard.writeText(text);
+    btn.textContent = "Copiado ✓";
+  } catch {
+    window.prompt("Copie o crédito:", text);
+  }
+  setTimeout(() => (btn.textContent = original), 1800);
+}
+
+/* ---------- Preview ---------- */
+
 function openPreviewModal(item) {
   const resText = item.width && item.height ? ` • ${item.width} × ${item.height} px` : "";
   previewMeta.textContent = `${item.source.toUpperCase()}${resText}`;
   previewTitle.textContent = item.title || "Imagem sem título";
   previewImg.src = item.thumb;
   previewImg.alt = item.title || "";
-  previewSourceLink.href = item.pageUrl;
+  previewSourceLink.href = safeUrl(item.pageUrl);
 
-  const safeName = buildSafeFilename(item);
+  // Licença e autor
+  previewLicense.textContent = "";
+  const licText = item.license || "Licença não identificada";
+  if (item.licenseUrl && item.licenseUrl !== "#") {
+    const a = document.createElement("a");
+    a.href = item.licenseUrl;
+    a.target = "_blank";
+    a.rel = "noopener";
+    a.textContent = licText;
+    previewLicense.append("Licença: ", a);
+  } else {
+    previewLicense.textContent = `Licença: ${licText}`;
+  }
+  if (requiresAttribution(item)) {
+    previewLicense.append(" • exige atribuição ao autor");
+  }
+  previewAuthor.textContent = item.author ? `Autor: ${item.author}` : "Autor não informado";
+
+  previewCopyBtn.textContent = "Copiar crédito";
+  previewCopyBtn.onclick = () => copyText(buildAttribution(item), previewCopyBtn);
+
   previewDownloadBtn.textContent = "Baixar HD";
   previewDownloadBtn.disabled = false;
-  previewDownloadBtn.onclick = () => downloadImage(item.fullUrl, safeName, previewDownloadBtn);
+  previewDownloadBtn.onclick = () => downloadImage(item, previewDownloadBtn);
 
   previewModal.classList.remove("hidden");
 }
+
+/* ---------- Tradução ---------- */
 
 async function translateToEnglish(text) {
   const clean = text.trim().toLowerCase();
   if (PT_EN_DICT[clean]) {
     return PT_EN_DICT[clean];
+  }
+
+  // Tradução palavra a palavra quando todas estão no dicionário
+  const words = clean.split(/\s+/);
+  if (words.length > 1 && words.every((w) => PT_EN_DICT[w])) {
+    return words.map((w) => PT_EN_DICT[w]).join(" ");
   }
 
   try {
@@ -151,11 +240,18 @@ async function translateToEnglish(text) {
   return text.trim();
 }
 
-// 1. Wikimedia Commons (Sem chave)
+/* ---------- Fontes de imagem ---------- */
+
+// 1. Wikimedia Commons (sem chave) — com licença/autor e filtro de restrições
 async function fetchWikimedia(query, page, orientation) {
   const limit = 15;
   const offset = (page - 1) * limit;
-  const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(query)}&gsrnamespace=6&gsrlimit=${limit}&gsroffset=${offset}&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=700&format=json&origin=*`;
+  const url =
+    `https://commons.wikimedia.org/w/api.php?action=query&generator=search` +
+    `&gsrsearch=${encodeURIComponent(query)}&gsrnamespace=6&gsrlimit=${limit}&gsroffset=${offset}` +
+    `&prop=imageinfo&iiprop=url|size|mime|extmetadata` +
+    `&iiextmetadatafilter=LicenseShortName|LicenseUrl|Artist|NonFree|Restrictions` +
+    `&iiurlwidth=700&format=json&origin=*`;
 
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Wikimedia HTTP ${res.status}`);
@@ -170,6 +266,15 @@ async function fetchWikimedia(query, page, orientation) {
       if (!info || !mime.startsWith("image/") || mime === "image/svg+xml") return null;
       if (!matchesOrientation(info.width, info.height, orientation)) return null;
 
+      const meta = info.extmetadata || {};
+      // Exclui uso não livre e imagens com restrições (marcas, pessoas identificáveis etc.)
+      if (meta.NonFree?.value === "true") return null;
+      if (meta.Restrictions?.value) return null;
+
+      const license = meta.LicenseShortName?.value || "";
+      if (!license) return null; // sem licença identificada = não arriscar
+      if (/\b(NC|ND)\b|-NC|-ND/i.test(license)) return null;
+
       const preview = info.thumburl || info.url;
       if (!preview) return null;
 
@@ -181,15 +286,28 @@ async function fetchWikimedia(query, page, orientation) {
         fullUrl: info.url,
         pageUrl: info.descriptionurl,
         width: info.width,
-        height: info.height
+        height: info.height,
+        license,
+        licenseUrl: safeUrl(meta.LicenseUrl?.value),
+        author: stripHtml(meta.Artist?.value)
       };
     })
     .filter(Boolean);
 }
 
-// 2. Openverse (Sem chave - Creative Commons / Domínio Público)
+function openverseLicenseLabel(item) {
+  const code = (item.license || "").toLowerCase();
+  if (code === "cc0") return "CC0 (Domínio Público)";
+  if (code === "pdm") return "Domínio Público";
+  const ver = item.license_version ? ` ${item.license_version}` : "";
+  return `CC ${code.toUpperCase()}${ver}`.trim();
+}
+
+// 2. Openverse (sem chave) — só licenças que permitem uso comercial e modificação
 async function fetchOpenverse(query, page, orientation) {
-  let url = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&page=${page}&page_size=15`;
+  let url =
+    `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}` +
+    `&page=${page}&page_size=15&license_type=commercial,modification`;
   if (orientation === "landscape") url += "&aspect_ratio=wide";
   if (orientation === "portrait") url += "&aspect_ratio=tall";
   if (orientation === "square") url += "&aspect_ratio=square";
@@ -208,12 +326,15 @@ async function fetchOpenverse(query, page, orientation) {
       fullUrl: item.url || item.thumbnail,
       pageUrl: item.foreign_landing_url || item.url,
       width: item.width,
-      height: item.height
+      height: item.height,
+      license: openverseLicenseLabel(item),
+      licenseUrl: safeUrl(item.license_url),
+      author: item.creator || ""
     }));
 }
 
-// 3. NASA Image and Video Library (Sem chave)
-async function fetchNasa(query, page, orientation) {
+// 3. NASA Image and Video Library (sem chave)
+async function fetchNasa(query, page) {
   const url = `https://images-api.nasa.gov/search?q=${encodeURIComponent(query)}&media_type=image&page=${page}&page_size=12`;
   const res = await fetch(url);
   if (!res.ok) throw new Error(`NASA HTTP ${res.status}`);
@@ -230,17 +351,40 @@ async function fetchNasa(query, page, orientation) {
         id: `nasa-${meta.nasa_id || idx}-${page}`,
         source: "NASA",
         title: meta.title || "Acervo NASA",
-        thumb,
-        fullUrl: thumb,
+        thumb: safeUrl(thumb),
+        fullUrl: safeUrl(thumb),
+        nasaId: meta.nasa_id || "",
         pageUrl: `https://images.nasa.gov/details/${encodeURIComponent(meta.nasa_id || "")}`,
         width: null,
-        height: null
+        height: null,
+        license: "Uso geral NASA (sem endosso)",
+        licenseUrl: "https://www.nasa.gov/nasa-brand-center/images-and-media/",
+        author: meta.photographer || meta.secondary_creator || meta.center || "NASA"
       };
     })
     .filter(Boolean);
 }
 
-// 4. Pexels (Chave opcional)
+// Busca o arquivo original de uma imagem da NASA
+async function resolveNasaOriginal(item) {
+  if (!item.nasaId) return item.fullUrl;
+  try {
+    const res = await fetch(`https://images-api.nasa.gov/asset/${encodeURIComponent(item.nasaId)}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const hrefs = (data?.collection?.items || []).map((i) => i.href).filter(Boolean);
+    const pick =
+      hrefs.find((h) => /~orig\.(jpe?g|png)$/i.test(h)) ||
+      hrefs.find((h) => /~large\.(jpe?g|png)$/i.test(h)) ||
+      hrefs.find((h) => /\.(jpe?g|png)$/i.test(h) && !/~(thumb|small|medium)/i.test(h));
+    return pick ? safeUrl(pick) : item.fullUrl;
+  } catch (e) {
+    console.warn("NASA: não foi possível obter o original, usando miniatura.", e);
+    return item.fullUrl;
+  }
+}
+
+// 4. Pexels (chave opcional)
 async function fetchPexels(query, page, orientation, apiKey) {
   if (!apiKey) return [];
   let url = `https://api.pexels.com/v1/search?query=${encodeURIComponent(query)}&per_page=15&page=${page}`;
@@ -258,15 +402,18 @@ async function fetchPexels(query, page, orientation, apiKey) {
     fullUrl: photo.src.original,
     pageUrl: photo.url,
     width: photo.width,
-    height: photo.height
+    height: photo.height,
+    license: "Licença Pexels",
+    licenseUrl: "https://www.pexels.com/license/",
+    author: photo.photographer || ""
   }));
 }
 
-// 5. Pixabay (Chave opcional)
+// 5. Pixabay (chave opcional)
 async function fetchPixabay(query, page, orientation, apiKey) {
   if (!apiKey) return [];
   const oriMap = { landscape: "horizontal", portrait: "vertical" };
-  let url = `https://pixabay.com/api/?key=${apiKey}&q=${encodeURIComponent(query)}&image_type=photo&per_page=15&page=${page}&safesearch=true`;
+  let url = `https://pixabay.com/api/?key=${encodeURIComponent(apiKey)}&q=${encodeURIComponent(query)}&image_type=photo&per_page=15&page=${page}&safesearch=true`;
   if (oriMap[orientation]) url += `&orientation=${oriMap[orientation]}`;
 
   const res = await fetch(url);
@@ -281,11 +428,14 @@ async function fetchPixabay(query, page, orientation, apiKey) {
     fullUrl: hit.largeImageURL,
     pageUrl: hit.pageURL,
     width: hit.imageWidth,
-    height: hit.imageHeight
+    height: hit.imageHeight,
+    license: "Licença Pixabay",
+    licenseUrl: "https://pixabay.com/service/license-summary/",
+    author: hit.user || ""
   }));
 }
 
-// 6. Unsplash (Chave opcional)
+// 6. Unsplash (chave opcional)
 async function fetchUnsplash(query, page, orientation, apiKey) {
   if (!apiKey) return [];
   const oriMap = { landscape: "landscape", portrait: "portrait", square: "squarish" };
@@ -304,67 +454,103 @@ async function fetchUnsplash(query, page, orientation, apiKey) {
     fullUrl: item.urls.full,
     pageUrl: item.links.html,
     width: item.width,
-    height: item.height
+    height: item.height,
+    license: "Licença Unsplash",
+    licenseUrl: "https://unsplash.com/license",
+    author: item.user?.name || ""
   }));
 }
 
-async function downloadImage(url, filename, btn) {
+/* ---------- Download ---------- */
+
+async function downloadImage(item, btn) {
   const originalText = btn.textContent;
   btn.textContent = "Baixando...";
   btn.disabled = true;
 
+  let url = item.fullUrl;
+
   try {
+    if (item.source === "NASA") url = await resolveNasaOriginal(item);
+
     const response = await fetch(url);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const blob = await response.blob();
+    const ext = guessExtension(url, blob.type);
     const blobUrl = URL.createObjectURL(blob);
 
     const a = document.createElement("a");
     a.href = blobUrl;
-    a.download = filename;
+    a.download = buildSafeFilename(item, ext);
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(blobUrl);
   } catch (err) {
+    // Algumas fontes bloqueiam download direto (CORS): abre a imagem em nova aba
     window.open(url, "_blank", "noopener");
+    statusBar.textContent =
+      `A fonte ${item.source} não permite download direto pelo navegador. A imagem foi aberta em nova aba: use "Salvar imagem como...".`;
   } finally {
     btn.textContent = originalText;
     btn.disabled = false;
   }
 }
 
+/* ---------- Renderização (sem innerHTML com dados externos) ---------- */
+
+function el(tag, props = {}, children = []) {
+  const node = document.createElement(tag);
+  Object.entries(props).forEach(([k, v]) => {
+    if (k === "className") node.className = v;
+    else if (k === "text") node.textContent = v;
+    else node.setAttribute(k, v);
+  });
+  children.forEach((c) => c && node.appendChild(c));
+  return node;
+}
+
 function renderCards(items, append = false) {
   if (!append) gallery.innerHTML = "";
 
   items.forEach((item) => {
-    const card = document.createElement("article");
-    card.className = "card";
-    const safeName = buildSafeFilename(item);
+    const imgWrap = el("div", { className: "card-img-wrap", title: "Clique para ampliar" }, [
+      el("img", { src: safeUrl(item.thumb), alt: item.title || "", loading: "lazy" }),
+      el("span", { className: "badge-source", text: item.source }),
+      item.width && item.height
+        ? el("span", { className: "badge-res", text: `${item.width} × ${item.height}` })
+        : null
+    ]);
 
-    card.innerHTML = `
-      <div class="card-img-wrap" title="Clique para ampliar">
-        <img src="${item.thumb}" alt="${item.title}" loading="lazy" />
-        <span class="badge-source">${item.source}</span>
-        ${item.width && item.height ? `<span class="badge-res">${item.width} × ${item.height}</span>` : ""}
-      </div>
-      <div class="card-body">
-        <div class="card-title" title="${item.title}">${item.title}</div>
-        <div class="card-actions">
-          <button type="button" class="btn-download">Baixar HD</button>
-          <a href="${item.pageUrl}" target="_blank" rel="noopener" class="btn-view">Fonte</a>
-        </div>
-      </div>
-    `;
+    const titleEl = el("div", { className: "card-title", title: item.title || "", text: item.title || "Sem título" });
 
-    card.querySelector(".card-img-wrap").addEventListener("click", () => openPreviewModal(item));
-    card.querySelector(".card-title").addEventListener("click", () => openPreviewModal(item));
+    const licenseLine = el("div", { className: "card-license" }, [
+      el("span", { className: "license-chip", text: item.license || "Licença não identificada" }),
+      item.author ? el("span", { className: "card-author", text: `por ${item.author}`, title: item.author }) : null
+    ]);
 
-    const dlBtn = card.querySelector(".btn-download");
-    dlBtn.addEventListener("click", () => downloadImage(item.fullUrl, safeName, dlBtn));
+    const dlBtn = el("button", { type: "button", className: "btn-download", text: "Baixar HD" });
+    const srcLink = el("a", {
+      href: safeUrl(item.pageUrl),
+      target: "_blank",
+      rel: "noopener",
+      className: "btn-view",
+      text: "Fonte"
+    });
+    const actions = el("div", { className: "card-actions" }, [dlBtn, srcLink]);
+
+    const body = el("div", { className: "card-body" }, [titleEl, licenseLine, actions]);
+    const card = el("article", { className: "card" }, [imgWrap, body]);
+
+    imgWrap.addEventListener("click", () => openPreviewModal(item));
+    titleEl.addEventListener("click", () => openPreviewModal(item));
+    dlBtn.addEventListener("click", () => downloadImage(item, dlBtn));
 
     gallery.appendChild(card);
   });
 }
+
+/* ---------- Busca ---------- */
 
 async function executeSearch(append = false) {
   if (state.isLoading) return;
@@ -393,7 +579,7 @@ async function executeSearch(append = false) {
       fetchUnsplash(q, state.page, state.orientation, keys.unsplash),
       fetchOpenverse(q, state.page, state.orientation),
       fetchWikimedia(q, state.page, state.orientation),
-      fetchNasa(q, state.page, state.orientation)
+      fetchNasa(q, state.page)
     ]);
 
     const errors = results
@@ -436,7 +622,9 @@ async function executeSearch(append = false) {
       loadMoreWrap.classList.add("hidden");
     } else {
       const extraFontes = fontesResumo ? ` [${fontesResumo}]` : "";
-      statusBar.textContent = `Exibindo ${gallery.children.length} imagens livres de direitos${extraFontes}${infoTraducao}.`;
+      statusBar.textContent =
+        `Exibindo ${gallery.children.length} imagens com licença de uso livre${extraFontes}${infoTraducao}. ` +
+        `Confira a licença de cada imagem e dê o crédito quando exigido.`;
       loadMoreWrap.classList.remove("hidden");
     }
   } catch (err) {
@@ -446,6 +634,8 @@ async function executeSearch(append = false) {
     state.isLoading = false;
   }
 }
+
+/* ---------- Eventos ---------- */
 
 if (searchForm) {
   searchForm.addEventListener("submit", (e) => {
